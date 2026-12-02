@@ -1,0 +1,27 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aurora — Teste API</title><body><h1>Homologação API Aurora</h1><p>Use exclusivamente a conta temporária. O teste cria uma anotação de teste e depois a marca como excluída. Não modifica registros existentes.</p><form id="form"><label>E-mail <input type="email" name="email" required></label><label>Senha <input type="password" name="password" required></label><button>Executar teste</button></form><pre id="result" role="status"></pre><script type="module">
+import {signIn,signOut,getAccessToken} from './auth.js';
+import {supabaseConfig as config} from './supabase-config.js';
+const form=document.querySelector('#form'),out=document.querySelector('#result');
+form.onsubmit=async e=>{
+ e.preventDefault();if(!confirm('Confirmar uso da conta temporária?'))return;
+ const data=new FormData(form);form.elements.password.value='';form.inert=true;out.textContent='';
+ let id,revision,user;
+ const log=s=>out.textContent+=s+'\n';
+ async function api(path,body){
+  const response=await fetch(config.url+'/rest/v1/'+path,{method:body?'POST':'GET',headers:{apikey:config.publishableKey,Authorization:'Bearer '+await getAccessToken(),'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{}),cache:'no-store'});
+  if(!response.ok)throw Error('HTTP '+response.status);return response.json();
+ }
+ const write=(payload,rev,deleted=null)=>api('rpc/aurora_write',{p_id:id,p_kind:'note',p_payload:payload,p_deleted_at:deleted,p_expected_revision:rev});
+ try{
+  user=await signIn(data.get('email'),data.get('password'));log('PASS: autenticação');
+  id=crypto.randomUUID();const payload={title:'Aurora API fixture'};
+  const rows=await write(payload,null);if(rows.length!==1||rows[0].user_id!==user.id)throw Error('Inserção inválida');revision=rows[0].updated_at;log('PASS: gravação');
+  const read=await api('aurora_records?id=eq.'+id);if(read.length!==1||read[0].user_id!==user.id)throw Error('Leitura inválida');log('PASS: leitura');
+  if((await write(payload,'2000-01-01T00:00:00Z')).length!==0)throw Error('Conflito não bloqueado');log('PASS: conflito');
+ }catch(e){log('FAIL: '+e.message)}
+ finally{
+  if(revision)try{const rows=await write({title:'Aurora API fixture'},revision,new Date().toISOString());if(rows.length!==1)throw Error('Conflito');log('PASS: exclusão lógica do teste')}catch(e){log('FAIL: limpeza da anotação de teste '+id)}
+  await signOut().catch(()=>{});form.inert=false;
+ }
+};
+</script></body></html>
